@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">潮汐音乐</string>
+    <style name="Tide" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#76E8CD</item>
+        <item name="android:windowBackground">#0B1820</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">#0B1820</item>
+        <item name="android:alertDialogTheme">@style/TideDialog</item>
+    </style>
+    <style name="TideDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#76E8CD</item>
+        <item name="android:colorBackground">#132D35</item>
+    </style>
+</resources>
