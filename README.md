@@ -14,7 +14,7 @@
 
 ## 开发与验证
 
-使用 JDK 17、Android SDK Platform 35 和 Build Tools 34.0.0。在项目根目录的 `local.properties` 中配置 `sdk.dir`。本机使用 `D:/Player/.tools/sdk`。也可用 Android Studio 打开项目并配置 SDK。
+使用 JDK 17、Android SDK Platform 35 和 Build Tools 34.0.0。在项目根目录的 `local.properties` 中配置 `sdk.dir`。当前机器使用项目根目录下的 `.tools/sdk`（已在 `.gitignore` 中忽略）。也可用 Android Studio 打开项目并配置 SDK。若默认 `java` 不是 17，可在运行 Gradle 前将 `JAVA_HOME` 指向 JDK 17。
 
 在 PowerShell 中执行以下命令。首次构建和运行 Robolectric 测试需要联网下载依赖。
 
