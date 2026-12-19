@@ -1,5 +1,7 @@
 package cn.tide.player;
 
+import java.util.Map;
+import java.util.TreeMap;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -39,5 +41,21 @@ public class BilibiliTest {
         assertEquals("https://a/high", urls.get(0).toString());
         assertEquals("https://b/high", urls.get(1).toString());
         assertEquals("https://a/low", urls.get(2).toString());
+    }
+
+    @Test public void signsPlayUrlsWithWbi() {
+        String mixin = Bilibili.mixinKey("7cd084941338484aae1ad9425b84077c",
+                "4932caff0ff746eab6f01bf08b70ac45");
+        assertEquals("ea1db124af3c7062474693fa704f4ff8", mixin);
+        Map<String, String> params = new TreeMap<>();
+        params.put("bvid", "BV172sU6YEoH");
+        params.put("cid", "43705698513");
+        params.put("fnval", "16");
+        params.put("fnver", "0");
+        params.put("fourk", "1");
+        params.put("wts", "1700000000");
+        assertEquals("bvid=BV172sU6YEoH&cid=43705698513&fnval=16&fnver=0&fourk=1&wts=1700000000"
+                        + "&w_rid=b21198882eaa9012d169bd6a013f887c",
+                Bilibili.signedQuery(params, mixin));
     }
 }

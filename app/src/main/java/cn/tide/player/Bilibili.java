@@ -5,7 +5,10 @@ import androidx.media3.common.MediaItem;
 import java.io.*;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.regex.*;
 import org.json.*;
@@ -13,7 +16,18 @@ import org.json.*;
 final class Bilibili {
     static final String PREFIX = "bili://video/";
     static final String HOME = "https://www.bilibili.com/";
+    static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
     private static final Map<String, Integer> pagesByTrack = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final int[] MIXIN_TAB = {
+            46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
+            27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
+            37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4,
+            22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52
+    };
+    private static final Object WBI_LOCK = new Object();
+    private static String wbiKey;
+    private static long wbiExpires;
 
     static int page(String track) { return pagesByTrack.getOrDefault(track, 0); }
     private static final Pattern VIDEO = Pattern.compile(
@@ -34,11 +48,12 @@ final class Bilibili {
         http.setReadTimeout(10000);
         http.setInstanceFollowRedirects(false);
         http.setRequestProperty("Referer", HOME);
+        http.setRequestProperty("User-Agent", USER_AGENT);
         return http;
     }
 
-    private static JSONObject get(String path) throws IOException, JSONException {
-        HttpURLConnection http = connect("https://api.bilibili.com" + path);
+    private static JSONObject request(String url) throws IOException, JSONException {
+        HttpURLConnection http = connect(url);
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(http.getInputStream(), StandardCharsets.UTF_8))) {
             StringBuilder result = new StringBuilder();
@@ -48,12 +63,87 @@ final class Bilibili {
                 result.append(buf, 0, n);
                 if (result.length() > 8_000_000) throw new IOException("Response too large");
             }
-            JSONObject json = new JSONObject(result.toString());
-            if (json.getInt("code") != 0) throw new IOException("Bilibili " + json.optInt("code"));
-            return json.getJSONObject("data");
+            return new JSONObject(result.toString());
         } finally {
             http.disconnect();
         }
+    }
+
+    private static JSONObject get(String path) throws IOException, JSONException {
+        JSONObject json = request("https://api.bilibili.com" + path);
+        if (json.getInt("code") != 0) throw new IOException("Bilibili " + json.optInt("code"));
+        return json.getJSONObject("data");
+    }
+
+    static String mixinKey(String imgKey, String subKey) {
+        String raw = imgKey + subKey;
+        StringBuilder mixed = new StringBuilder(32);
+        for (int i = 0; i < 32; i++) mixed.append(raw.charAt(MIXIN_TAB[i]));
+        return mixed.toString();
+    }
+
+    static String signedQuery(Map<String, String> params, String mixinKey) {
+        StringBuilder query = new StringBuilder();
+        for (Map.Entry<String, String> entry : new TreeMap<>(params).entrySet()) {
+            if (query.length() > 0) query.append('&');
+            query.append(encode(entry.getKey())).append('=').append(encode(entry.getValue()));
+        }
+        String filtered = query.toString().replaceAll("[!'()*]", "");
+        return filtered + "&w_rid=" + md5(filtered + mixinKey);
+    }
+
+    private static String encode(String value) {
+        try {
+            return URLEncoder.encode(value, "UTF-8").replace("+", "%20");
+        } catch (java.io.UnsupportedEncodingException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+
+    private static String md5(String value) {
+        try {
+            byte[] hash = MessageDigest.getInstance("MD5").digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(hash.length * 2);
+            for (byte b : hash) hex.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+            return hex.toString();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+
+    private static String wbiMixin() throws IOException, JSONException {
+        synchronized (WBI_LOCK) {
+            long now = System.currentTimeMillis();
+            if (wbiKey != null && now < wbiExpires) return wbiKey;
+            JSONObject nav = request("https://api.bilibili.com/x/web-interface/nav");
+            JSONObject data = nav.optJSONObject("data");
+            JSONObject images = data == null ? null : data.optJSONObject("wbi_img");
+            if (images == null) throw new IOException("No WBI key");
+            String imgKey = wbiPart(images.optString("img_url"));
+            String subKey = wbiPart(images.optString("sub_url"));
+            if (imgKey.isEmpty() || subKey.isEmpty()) throw new IOException("No WBI key");
+            wbiKey = mixinKey(imgKey, subKey);
+            wbiExpires = now + 60 * 60 * 1000L;
+            return wbiKey;
+        }
+    }
+
+    private static String wbiPart(String url) {
+        int slash = url.lastIndexOf('/');
+        int dot = url.indexOf('.', slash + 1);
+        if (dot < 0) dot = url.length();
+        return slash < 0 || dot <= slash + 1 ? url : url.substring(slash + 1, dot);
+    }
+
+    private static JSONObject signedPlayUrl(String id, String cid) throws IOException, JSONException {
+        Map<String, String> params = new TreeMap<>();
+        params.put("bvid", id);
+        params.put("cid", cid);
+        params.put("fnval", "16");
+        params.put("fnver", "0");
+        params.put("fourk", "1");
+        params.put("wts", String.valueOf(System.currentTimeMillis() / 1000));
+        return get("/x/player/wbi/playurl?" + signedQuery(params, wbiMixin()));
     }
 
     static List<MediaItem> load(String id) throws IOException, JSONException {
@@ -91,9 +181,20 @@ final class Bilibili {
         if (parts.size() != 2 || !parts.get(0).matches("BV[A-Za-z0-9]{10}")
                 || !parts.get(1).matches("[0-9]+")) throw new IOException("Invalid track");
         try {
-            if (page(track.toString()) == 0) load(parts.get(0));
-            JSONObject data = get("/x/player/playurl?bvid=" + parts.get(0)
-                    + "&cid=" + parts.get(1) + "&fnval=16&platform=android");
+            if (page(track.toString()) == 0) {
+                try {
+                    load(parts.get(0));
+                } catch (IOException | JSONException ignored) {
+                    // Page metadata is only needed for the WebView fallback.
+                }
+            }
+            JSONObject data;
+            try {
+                data = signedPlayUrl(parts.get(0), parts.get(1));
+            } catch (IOException | JSONException signedFailure) {
+                data = get("/x/player/playurl?bvid=" + parts.get(0)
+                        + "&cid=" + parts.get(1) + "&fnval=16&platform=android");
+            }
             return audioUrls(data.getJSONObject("dash").getJSONArray("audio"));
         } catch (JSONException e) {
             throw new IOException("No audio track", e);

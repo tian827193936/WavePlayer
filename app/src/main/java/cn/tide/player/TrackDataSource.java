@@ -33,6 +33,7 @@ final class TrackDataSource implements DataSource {
         Map<String, String> headers = new HashMap<>();
         headers.put("Referer", Bilibili.HOME + "video/" + spec.uri.getPathSegments().get(0) + "/");
         headers.put("Origin", "https://www.bilibili.com");
+        headers.put("User-Agent", Bilibili.USER_AGENT);
         if (spec.position == 0 && spec.length == -1) headers.put("Range", "bytes=0-");
         IOException failure = new IOException("No audio available");
         for (Uri stream : Bilibili.streams(spec.uri)) {
