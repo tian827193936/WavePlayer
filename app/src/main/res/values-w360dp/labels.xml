@@ -1,0 +1,3 @@
+<resources>
+    <string name="queue_label">@string/queue</string>
+</resources>

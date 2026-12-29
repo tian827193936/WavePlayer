@@ -24,11 +24,14 @@ public final class MainActivity extends Activity implements Player.Listener {
     private ListenableFuture<MediaController> connection;
     private MediaController player;
     private TextView title, subtitle, position, duration;
-    private ImageButton play, shuffle, repeat;
+    private ImageButton play, shuffle, repeat, favorite, addToPlaylist;
+    private MusicLibrary library;
+    private LibraryDialog browser;
+    private final Runnable updateFavorite = this::renderFavorite;
     private SeekBar seek;
     private Seascape cover;
     private BiliPlayer embedded;
-    private boolean dragging;
+    private boolean dragging, visible;
     private final List<MediaItem> pending = new ArrayList<>();
     private final ExecutorService imports = Executors.newSingleThreadExecutor();
 
@@ -44,6 +47,19 @@ public final class MainActivity extends Activity implements Player.Listener {
         repeat = findViewById(R.id.repeat);
         seek = findViewById(R.id.seek);
         cover = findViewById(R.id.cover);
+        library = MusicLibrary.get(this);
+        library.addListener(updateFavorite);
+        favorite = findViewById(R.id.favorite);
+        addToPlaylist = findViewById(R.id.addToPlaylist);
+        renderFavorite();
+        favorite.setOnClickListener(v -> {
+            MediaItem item = player.getCurrentMediaItem();
+            if (item != null) library.toggleFavorite(item);
+        });
+        addToPlaylist.setOnClickListener(v -> {
+            MediaItem item = player.getCurrentMediaItem();
+            if (item != null) PlaylistDialogs.choose(this, Collections.singletonList(item), null);
+        });
 
         play.setOnClickListener(v -> {
             if (player == null) return;
@@ -58,7 +74,8 @@ public final class MainActivity extends Activity implements Player.Listener {
         });
         findViewById(R.id.prev).setOnClickListener(v -> skip(false));
         findViewById(R.id.next).setOnClickListener(v -> skip(true));
-        findViewById(R.id.queue).setOnClickListener(v -> showQueue());
+        findViewById(R.id.queue).setOnClickListener(v -> browse(true));
+        findViewById(R.id.library).setOnClickListener(v -> browse(false));
         findViewById(R.id.local).setOnClickListener(v -> pick());
         findViewById(R.id.network).setOnClickListener(v -> showLink(""));
         shuffle.setOnClickListener(v -> {
@@ -123,6 +140,8 @@ public final class MainActivity extends Activity implements Player.Listener {
     }
 
     @Override protected void onDestroy() {
+        if (browser != null) browser.dismiss();
+        library.removeListener(updateFavorite);
         closeEmbed();
         imports.shutdownNow();
         if (player != null) player.removeListener(this);
@@ -137,8 +156,14 @@ public final class MainActivity extends Activity implements Player.Listener {
         }
     };
 
-    @Override protected void onStart() { super.onStart(); refresh.run(); }
+    @Override protected void onStart() {
+        super.onStart();
+        visible = true;
+        if (player != null) render();
+        refresh.run();
+    }
     @Override protected void onStop() {
+        visible = false;
         if (embedded != null) embedded.pauseVideo();
         seek.removeCallbacks(refresh);
         super.onStop();
@@ -155,7 +180,19 @@ public final class MainActivity extends Activity implements Player.Listener {
         return mode == Player.REPEAT_MODE_ALL ? "列表循环" : mode == Player.REPEAT_MODE_ONE ? "单曲循环" : "顺序播放";
     }
 
+    private void renderFavorite() {
+        MediaItem item = player == null ? null : player.getCurrentMediaItem();
+        boolean saved = item != null && library.isFavorite(item.mediaId);
+        favorite.setImageResource(saved ? R.drawable.ic_favorite : R.drawable.ic_heart);
+        favorite.setContentDescription(getString(saved ? R.string.unfavorite : R.string.favorite));
+        favorite.setEnabled(item != null);
+        addToPlaylist.setEnabled(item != null);
+        favorite.setAlpha(item != null ? 1f : .35f);
+        addToPlaylist.setAlpha(item != null ? 1f : .35f);
+    }
+
     private void render() {
+        renderFavorite();
         MediaItem item = player.getCurrentMediaItem();
         if (embedded != null && (item == null || !embedded.track.equals(item.mediaId)
                 || player.getPlayerError() == null)) closeEmbed();
@@ -163,7 +200,7 @@ public final class MainActivity extends Activity implements Player.Listener {
         cover.setSeed(item == null || Track.DEMO.equals(item.mediaId) ? 0 : item.mediaId.hashCode());
         if (item == null) subtitle.setText("选择本地音乐或粘贴音频链接");
         else if (player.getPlayerError() != null && Bilibili.page(item.mediaId) > 0) {
-            if (embedded == null) {
+            if (visible && embedded == null) {
                 embedded = new BiliPlayer(this, item.mediaId, false);
                 cover.setVisibility(View.INVISIBLE);
                 FrameLayout frame = findViewById(R.id.art);
@@ -207,7 +244,15 @@ public final class MainActivity extends Activity implements Player.Listener {
         if (embedded != null) {
             BiliPlayer web = embedded;
             web.poll(() -> {
-                if (web != embedded || dragging) return;
+                if (!visible || web != embedded || dragging) return;
+                if (!web.playing) web.recorded = false;
+                if (web.playing && web.position > 0 && !web.recorded) {
+                    MediaItem current = player.getCurrentMediaItem();
+                    if (current != null && current.mediaId.equals(web.track)) {
+                        library.recordPlay(current);
+                        web.recorded = true;
+                    }
+                }
                 play.setImageResource(web.playing ? R.drawable.ic_pause : R.drawable.ic_play);
                 play.setContentDescription(web.playing ? "暂停" : "播放");
                 if (web.ended && player.getRepeatMode() == Player.REPEAT_MODE_ONE) web.toggle();
@@ -241,6 +286,10 @@ public final class MainActivity extends Activity implements Player.Listener {
     private void add(List<MediaItem> tracks) {
         if (tracks.isEmpty()) return;
         if (player == null) { pending.addAll(tracks); return; }
+        if (tracks.size() > 1 && tracks.get(0).mediaId.startsWith(Bilibili.PREFIX)) {
+            playCollection(tracks, 0);
+            return;
+        }
         Map<String, Integer> indices = new HashMap<>();
         for (int i = 0; i < player.getMediaItemCount(); i++) indices.put(player.getMediaItemAt(i).mediaId, i);
         List<MediaItem> fresh = new ArrayList<>();
@@ -313,7 +362,9 @@ public final class MainActivity extends Activity implements Player.Listener {
         });
     }
 
-    private void importVideo(String id) {
+    private void importVideo(String id) { importVideo(id, null); }
+
+    void importVideo(String id, String suggestion) {
         AlertDialog loading = new AlertDialog.Builder(this).setMessage("正在读取 B 站曲目…")
                 .setNegativeButton("取消", null).show();
         var request = imports.submit(() -> {
@@ -322,15 +373,10 @@ public final class MainActivity extends Activity implements Player.Listener {
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing() || !loading.isShowing()) return;
                     loading.dismiss();
-                    StringBuilder preview = new StringBuilder();
-                    for (int i = 0; i < Math.min(4, tracks.size()); i++) {
-                        preview.append(i + 1).append(".  ").append(tracks.get(i).mediaMetadata.title).append('\n');
-                    }
-                    if (tracks.size() > 4) preview.append("…\n");
-                    preview.append("\n将按分 P 顺序加入播放列表，自动跳过重复曲目。");
-                    new AlertDialog.Builder(this).setTitle("B 站音频  ·  " + tracks.size() + " 首")
-                            .setMessage(preview).setNegativeButton("取消", null)
-                            .setPositiveButton("导入并播放", (d, which) -> add(tracks)).show();
+                    PlaylistDialogs.preview(this, tracks, suggestion, selection -> {
+                        if (browser != null) browser.dismiss();
+                        add(selection);
+                    });
                 });
             } catch (java.io.IOException | org.json.JSONException error) {
                 runOnUiThread(() -> {
@@ -345,52 +391,26 @@ public final class MainActivity extends Activity implements Player.Listener {
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
-    private void showQueue() {
-        if (player == null) return;
-        int count = player.getMediaItemCount();
-        if (count == 0) { toast("播放列表为空"); return; }
-        ListView list = new ListView(this);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("播放列表  ·  " + count)
-                .setView(list).setPositiveButton("完成", null).create();
-        list.setAdapter(new BaseAdapter() {
-            public int getCount() { return player.getMediaItemCount(); }
-            public MediaItem getItem(int i) { return player.getMediaItemAt(i); }
-            public long getItemId(int i) { return i; }
-            public View getView(int i, View recycled, ViewGroup parent) {
-                LinearLayout row = new LinearLayout(MainActivity.this);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(18), dp(4), dp(8), dp(4));
-                TextView name = new TextView(MainActivity.this);
-                name.setText(getItem(i).mediaMetadata.title);
-                name.setTextSize(16);
-                name.setMaxLines(2);
-                name.setTextColor(i == player.getCurrentMediaItemIndex() ? 0xff76e8cd : 0xffedf6f8);
-                name.setGravity(Gravity.CENTER_VERTICAL);
-                name.setOnClickListener(v -> { start(i); dialog.dismiss(); });
-                row.addView(name, new LinearLayout.LayoutParams(0, dp(54), 1));
-                ImageButton remove = new ImageButton(MainActivity.this);
-                remove.setBackgroundColor(0);
-                remove.setImageResource(R.drawable.ic_remove);
-                remove.setContentDescription("移除 " + name.getText());
-                remove.setOnClickListener(v -> {
-                    Uri uri = Uri.parse(getItem(i).mediaId);
-                    player.removeMediaItem(i);
-                    if ("content".equals(uri.getScheme())) {
-                        try {
-                            getContentResolver().releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        } catch (SecurityException ignored) { /* Temporary access only. */ }
-                    }
-                    if (getCount() == 0) dialog.dismiss();
-                    else {
-                        dialog.setTitle("播放列表  ·  " + getCount());
-                        notifyDataSetChanged();
-                    }
-                });
-                row.addView(remove, dp(48), dp(48));
-                return row;
-            }
+    private void browse(boolean queue) {
+        if (player == null || (browser != null && browser.isShowing())) return;
+        browser = new LibraryDialog(this, player, queue);
+        browser.setOnDismissListener(dialog -> {
+            if (browser == dialog) browser = null;
         });
-        list.setSelection(player.getCurrentMediaItemIndex());
-        dialog.show();
+        browser.show();
+    }
+
+    void playFromLibrary(MediaItem item) {
+        add(Collections.singletonList(Track.playable(item)));
+    }
+
+    void playCollection(List<MediaItem> songs, int index) {
+        if (songs.isEmpty()) return;
+        closeEmbed();
+        List<MediaItem> queue = LibraryTracks.merge(songs, LibraryTracks.queue(player));
+        queue.replaceAll(Track::playable);
+        player.setMediaItems(queue, index, 0);
+        player.prepare();
+        player.play();
     }
 }

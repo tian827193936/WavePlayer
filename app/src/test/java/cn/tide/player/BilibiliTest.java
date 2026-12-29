@@ -1,8 +1,10 @@
 package cn.tide.player;
 
+import java.io.IOException;
 import java.util.Map;
 import java.util.TreeMap;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -29,6 +31,48 @@ public class BilibiliTest {
         assertEquals(2, songs.size());
         assertEquals("光辉岁月", songs.get(0).mediaMetadata.title);
         assertEquals("bili://video/BV172sU6YEoH/43705698513", songs.get(1).mediaId);
+    }
+
+    @Test public void searchKeepsFirstValidVideoPerIdAndDecodesHighlights() throws Exception {
+        JSONObject data = new JSONObject("{result:[null,42,"
+                + "{type:'article',bvid:'BV1000000000',title:'专栏'},"
+                + "{bvid:'invalid',title:'缺少编号'},"
+                + "{bvid:'BV1000000001',title:null},"
+                + "{type:'video',bvid:'BV1000000001',title:' <em class=\"keyword\">示例</em>&nbsp;&amp; 测试 ',"
+                + "author:'<em>作者</em>甲',duration:'03:45'},"
+                + "{bvid:'BV1000000001',title:'重复条目'},"
+                + "{bvid:'BV1000000002',title:'第二条',author:null}]}");
+        var results = Bilibili.searchResults(data);
+        assertEquals(2, results.size());
+        assertEquals("BV1000000001", results.get(0).id);
+        assertEquals("示例 & 测试", results.get(0).title);
+        assertEquals("作者甲", results.get(0).author);
+        assertEquals("03:45", results.get(0).duration);
+        assertEquals("第二条", results.get(1).title);
+        assertEquals("", results.get(1).author);
+        assertEquals("", results.get(1).duration);
+    }
+
+    @Test public void emptySearchPagesAreDistinctFromBrokenResponses() throws Exception {
+        assertTrue(Bilibili.searchResults(new JSONObject("{result:[]}")).isEmpty());
+        assertTrue(Bilibili.searchResults(new JSONObject("{numResults:0,result:null}")).isEmpty());
+        assertThrows(JSONException.class, () -> Bilibili.searchResults(new JSONObject()));
+        assertThrows(JSONException.class, () -> Bilibili.searchResults(new JSONObject("{result:[{}]}")));
+    }
+
+    @Test public void rejectsInvalidSearchBeforeNetworkAccess() {
+        assertThrows(IOException.class, () -> Bilibili.search(null, 1));
+        assertThrows(IOException.class, () -> Bilibili.search(" \t　 ", 1));
+        assertThrows(IOException.class, () -> Bilibili.search("(!) *", 1));
+        assertThrows(IOException.class, () -> Bilibili.search("示例", 0));
+    }
+
+    @Test public void searchKeywordIsEncodedAsOneQueryValue() {
+        Map<String, String> params = new TreeMap<>();
+        params.put("keyword", "中 &+?=!'()*");
+        params.put("page", "2");
+        assertTrue(Bilibili.signedQuery(params, "test").startsWith(
+                "keyword=%E4%B8%AD%20%26%2B%3F%3D&page=2&w_rid="));
     }
 
     @Test public void usesHighestAacAndRetainsBackupInOrder() throws Exception {

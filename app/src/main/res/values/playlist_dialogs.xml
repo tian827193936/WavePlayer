@@ -1,0 +1,18 @@
+<resources>
+    <string name="pd_choose">加入歌单</string>
+    <string name="pd_create">新建歌单</string>
+    <string name="pd_rename">重命名歌单</string>
+    <string name="pd_hint">歌单名称</string>
+    <string name="pd_empty">请输入歌单名称</string>
+    <string name="pd_duplicate">已有同名歌单，请换个名字</string>
+    <string name="pd_save">保存</string>
+    <string name="pd_cancel">取消</string>
+    <string name="pd_added">已向「%1$s」新增 %2$d 首</string>
+    <string name="pd_already_added">所选曲目已在「%1$s」中</string>
+    <string name="pd_preview">B 站音频</string>
+    <string name="pd_part">P%1$d　%2$s</string>
+    <string name="pd_count">已选 %1$d / %2$d 首</string>
+    <string name="pd_all">全选</string>
+    <string name="pd_none">取消全选</string>
+    <string name="pd_play">导入并播放</string>
+</resources>

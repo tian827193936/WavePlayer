@@ -28,6 +28,12 @@ final class Track {
         return String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60);
     }
 
+    // A MediaController may only return the ID and metadata for a queued item.
+    static MediaItem playable(MediaItem item) {
+        CharSequence title = item.mediaMetadata.title;
+        return create(item.mediaId, title == null ? "" : title.toString());
+    }
+
     static MediaItem create(String uri, String name) {
         String source = uri.equals(DEMO) ? "潮汐原创  ·  试听曲"
                 : uri.startsWith(Bilibili.PREFIX) ? "哔哩哔哩  ·  在线音频"

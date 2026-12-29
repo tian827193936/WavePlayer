@@ -14,6 +14,7 @@ final class BiliPlayer extends WebView {
     long position;
     boolean playing;
     boolean ended;
+    boolean recorded;
     private boolean started;
     private final boolean muted;
 

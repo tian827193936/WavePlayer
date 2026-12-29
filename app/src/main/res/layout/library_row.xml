@@ -1,0 +1,17 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal" android:gravity="center_vertical" android:minHeight="72dp"
+    android:paddingVertical="8dp" android:descendantFocusability="blocksDescendants">
+    <TextView android:id="@+id/number" android:layout_width="38dp" android:layout_height="wrap_content"
+        android:gravity="center" android:textColor="#91AFB6" android:textSize="13sp" />
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+        android:orientation="vertical" android:paddingHorizontal="6dp">
+        <TextView android:id="@+id/name" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:maxLines="2" android:ellipsize="end" android:textSize="16sp" />
+        <TextView android:id="@+id/detail" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:maxLines="1" android:ellipsize="end" android:textSize="12sp"
+            android:textColor="#9EBAC2" android:layout_marginTop="4dp" />
+    </LinearLayout>
+    <ImageButton android:id="@+id/heart" style="@style/LibraryIcon" android:contentDescription="@string/favorite" />
+    <ImageButton android:id="@+id/options" style="@style/LibraryIcon" android:contentDescription="@string/more_actions" />
+</LinearLayout>

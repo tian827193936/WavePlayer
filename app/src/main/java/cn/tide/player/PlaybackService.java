@@ -3,11 +3,14 @@ package cn.tide.player;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import androidx.media3.common.*;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONException;
 
@@ -15,6 +18,10 @@ public final class PlaybackService extends MediaSessionService implements Player
     private ExoPlayer player;
     private MediaSession session;
     private SharedPreferences prefs;
+    private MusicLibrary library;
+    private final Runnable updateGrants = this::updateLocalGrants;
+    private Set<String> localTracks = new HashSet<>();
+    private boolean historyPending = true;
 
     @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     @Override public void onCreate() {
@@ -27,6 +34,9 @@ public final class PlaybackService extends MediaSessionService implements Player
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build();
         restore();
+        library = MusicLibrary.get(this);
+        library.addListener(updateGrants);
+        updateLocalGrants();
         player.addListener(this);
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
@@ -56,11 +66,44 @@ public final class PlaybackService extends MediaSessionService implements Player
     }
 
     @Override public void onEvents(Player player, Player.Events events) {
+        // A gapless transition can keep isPlaying true. Rebuffering the same play must not
+        // restore a history entry the user just cleared.
+        if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) || !player.getPlayWhenReady()
+                || player.getPlaybackState() == Player.STATE_ENDED
+                || player.getPlaybackState() == Player.STATE_IDLE) {
+            historyPending = true;
+        }
+        if (historyPending && player.isPlaying()) {
+            MediaItem current = player.getCurrentMediaItem();
+            if (current != null) {
+                historyPending = false;
+                library.recordPlay(current);
+            }
+        }
         if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
                 Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
                 Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) {
             save(events.contains(Player.EVENT_TIMELINE_CHANGED));
         }
+    }
+
+    // Only release a document we previously referenced, after its last queue/library entry goes away.
+    private void updateLocalGrants() {
+        Set<String> retained = new HashSet<>();
+        for (MediaItem item : library.allTracks()) {
+            if (item.mediaId.startsWith("content:")) retained.add(item.mediaId);
+        }
+        for (int i = 0; i < player.getMediaItemCount(); i++) {
+            String id = player.getMediaItemAt(i).mediaId;
+            if (id.startsWith("content:")) retained.add(id);
+        }
+        localTracks.removeAll(retained);
+        for (String id : localTracks) {
+            try {
+                getContentResolver().releasePersistableUriPermission(Uri.parse(id), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException ignored) { /* Temporary access only. */ }
+        }
+        localTracks = retained;
     }
 
     private void save(boolean listChanged) {
@@ -72,6 +115,7 @@ public final class PlaybackService extends MediaSessionService implements Player
                 tracks.put(new JSONArray().put(item.mediaId).put(item.mediaMetadata.title));
             }
             edit.putString("tracks", tracks.toString());
+            updateLocalGrants();
         }
         edit.putInt("index", player.getCurrentMediaItemIndex())
                 .putLong("position", player.getPlaybackState() == Player.STATE_ENDED ? 0 : player.getCurrentPosition())
@@ -81,6 +125,7 @@ public final class PlaybackService extends MediaSessionService implements Player
 
     @Override public void onDestroy() {
         save(true);
+        library.removeListener(updateGrants);
         player.removeListener(this);
         session.release();
         player.release();

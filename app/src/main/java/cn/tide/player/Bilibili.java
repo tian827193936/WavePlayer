@@ -1,6 +1,7 @@
 package cn.tide.player;
 
 import android.net.Uri;
+import android.text.Html;
 import androidx.media3.common.MediaItem;
 import java.io.*;
 import java.net.HttpURLConnection;
@@ -26,6 +27,7 @@ final class Bilibili {
             22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52
     };
     private static final Object WBI_LOCK = new Object();
+    private static final Pattern WBI_IGNORED = Pattern.compile("[!'()*]");
     private static String wbiKey;
     private static long wbiExpires;
 
@@ -33,6 +35,17 @@ final class Bilibili {
     private static final Pattern VIDEO = Pattern.compile(
             "(?i)https?://(?:(?:www|m)\\.)?bilibili\\.com/video/(BV[a-z0-9]{10})(?![a-z0-9])");
     private static final Pattern SHORT = Pattern.compile("(?i)https?://b23\\.tv/([a-z0-9_-]+)");
+
+    static final class Video {
+        final String id, title, author, duration;
+
+        Video(String id, String title, String author, String duration) {
+            this.id = id;
+            this.title = title;
+            this.author = author;
+            this.duration = duration;
+        }
+    }
 
     static String extract(String text) {
         Matcher video = VIDEO.matcher(text);
@@ -86,10 +99,11 @@ final class Bilibili {
         StringBuilder query = new StringBuilder();
         for (Map.Entry<String, String> entry : new TreeMap<>(params).entrySet()) {
             if (query.length() > 0) query.append('&');
-            query.append(encode(entry.getKey())).append('=').append(encode(entry.getValue()));
+            String value = WBI_IGNORED.matcher(entry.getValue()).replaceAll("");
+            query.append(encode(entry.getKey())).append('=').append(encode(value));
         }
-        String filtered = query.toString().replaceAll("[!'()*]", "");
-        return filtered + "&w_rid=" + md5(filtered + mixinKey);
+        String encoded = query.toString();
+        return encoded + "&w_rid=" + md5(encoded + mixinKey);
     }
 
     private static String encode(String value) {
@@ -121,7 +135,7 @@ final class Bilibili {
             if (images == null) throw new IOException("No WBI key");
             String imgKey = wbiPart(images.optString("img_url"));
             String subKey = wbiPart(images.optString("sub_url"));
-            if (imgKey.isEmpty() || subKey.isEmpty()) throw new IOException("No WBI key");
+            if (imgKey.length() != 32 || subKey.length() != 32) throw new IOException("Invalid WBI key");
             wbiKey = mixinKey(imgKey, subKey);
             wbiExpires = now + 60 * 60 * 1000L;
             return wbiKey;
@@ -144,6 +158,46 @@ final class Bilibili {
         params.put("fourk", "1");
         params.put("wts", String.valueOf(System.currentTimeMillis() / 1000));
         return get("/x/player/wbi/playurl?" + signedQuery(params, wbiMixin()));
+    }
+
+    static List<Video> search(String keyword, int page) throws IOException, JSONException {
+        String term = keyword == null ? "" : keyword.replaceAll("[\\s\\p{Z}]+", " ").trim();
+        if (page < 1 || WBI_IGNORED.matcher(term).replaceAll("").trim().isEmpty()) {
+            throw new IOException("Invalid search");
+        }
+        Map<String, String> params = new TreeMap<>();
+        params.put("search_type", "video");
+        params.put("keyword", term);
+        params.put("page", Integer.toString(page));
+        params.put("wts", Long.toString(System.currentTimeMillis() / 1000));
+        return searchResults(get("/x/web-interface/wbi/search/type?" + signedQuery(params, wbiMixin())));
+    }
+
+    static List<Video> searchResults(JSONObject data) throws JSONException {
+        if (data.isNull("result") && data.optInt("numResults", -1) == 0) return Collections.emptyList();
+        JSONArray rows = data.getJSONArray("result");
+        List<Video> videos = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null || !"video".equals(row.optString("type", "video"))) continue;
+            String id = row.optString("bvid");
+            if (!id.matches("BV[A-Za-z0-9]{10}") || seen.contains(id)) continue;
+            String title = plainText(row.opt("title"));
+            if (title.isEmpty()) continue;
+            seen.add(id);
+            videos.add(new Video(id, title, plainText(row.opt("author")), plainText(row.opt("duration"))));
+        }
+        if (rows.length() > 0 && videos.isEmpty()) throw new JSONException("Invalid video results");
+        return videos;
+    }
+
+    private static String plainText(Object value) {
+        if (!(value instanceof String text)) return "";
+        if (text.contains("<") || text.contains("&")) {
+            text = Html.fromHtml(text, Html.FROM_HTML_MODE_COMPACT).toString();
+        }
+        return text.replaceAll("[\\s\\p{Z}]+", " ").trim();
     }
 
     static List<MediaItem> load(String id) throws IOException, JSONException {
